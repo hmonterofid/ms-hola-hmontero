@@ -1,0 +1,47 @@
+name: ci-cd
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_PAT }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/ms-hola:${{ github.sha }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: redhat-actions/openshift-tools-installer@v1
+        with:
+          oc: "4"
+
+      - name: Login a OpenShift
+        env:
+          SERVER: ${{ secrets.OPENSHIFT_SERVER }}
+          TOKEN: ${{ secrets.OPENSHIFT_TOKEN }}
+        run: oc login --server="$SERVER" --token="$TOKEN"
+
+      - name: Desplegar
+        env:
+          NS: ${{ secrets.OPENSHIFT_NAMESPACE }}
+          DH: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          oc apply -f k8s/ -n "$NS"
+          oc set image deployment/ms-hola ms-hola=docker.io/$DH/ms-hola:${{ github.sha }} -n "$NS"
+          oc rollout status deployment/ms-hola -n "$NS" --timeout=120s
